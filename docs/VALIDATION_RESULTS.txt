@@ -1,0 +1,29 @@
+..............................................                           [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.16-final-0 _______________
+
+Name                                Stmts   Miss  Cover   Missing
+-----------------------------------------------------------------
+apps/api/__init__.py                    0      0   100%
+apps/api/ingest.py                     72      2    97%   115, 129
+apps/api/main.py                      184     19    90%   74, 92, 195, 200-201, 229-232, 238, 240, 258, 278, 316-318, 346, 348, 367
+apps/api/report.py                     83      1    99%   142
+apps/api/worker.py                     32      6    81%   41-47
+apps/chatgpt/__init__.py                0      0   100%
+apps/chatgpt/server.py                121     14    88%   61-62, 88, 119, 150, 164, 167-168, 194, 215, 218-219, 250, 283
+packages/audit_core/__init__.py        40      2    95%   24, 35
+packages/audit_core/adapter.py         95      4    96%   44, 51, 58, 121
+packages/audit_core/base.py            91      0   100%
+packages/audit_core/drift.py           54      3    94%   23, 36-42
+packages/audit_core/evaluation.py     134      3    98%   46, 133, 259
+packages/audit_core/profile.py         96      6    94%   30, 34, 227-235, 258-266
+-----------------------------------------------------------------
+TOTAL                                1002     60    94%
+Required test coverage of 80% reached. Total coverage: 94.01%
+============================= slowest 5 durations ==============================
+7.78s call     tests/test_browser.py::test_web
+5.03s setup    tests/test_browser.py::test_web
+4.76s call     tests/test_mcp.py::test_wire
+4.14s call     tests/test_browser.py::test_widget_host
+2.59s call     tests/test_metrics.py::test_row_order_and_duplication
+46 passed, 4 warnings in 54.81s

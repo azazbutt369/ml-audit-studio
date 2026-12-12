@@ -1,0 +1,11 @@
+.venv/
+.env
+**/node_modules/
+dist/
+*.sqlite*
+__pycache__/
+.*cache/
+.hypothesis/
+.coverage*
+.private/
+*.pyc

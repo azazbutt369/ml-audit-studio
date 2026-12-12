@@ -1,0 +1,13 @@
+.git
+.venv
+.env
+.private
+**/node_modules
+**/dist
+**/__pycache__
+*.sqlite*
+.*cache
+.hypothesis
+.coverage*
+tests
+docs

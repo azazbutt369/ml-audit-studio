@@ -1,0 +1,161 @@
+{
+  "credit": {
+    "name": "Credit risk",
+    "files": {
+      "current": "credit_current.csv",
+      "train": "credit_train.csv",
+      "reference": "credit_reference.csv"
+    },
+    "config": {
+      "target": "outcome",
+      "prediction": "prediction",
+      "probability": "probability",
+      "positive": "1",
+      "features": [
+        "annual_income",
+        "age",
+        "utilization"
+      ],
+      "strategy": "random",
+      "preprocessing": "training only",
+      "adapter": true,
+      "rules": {
+        "age": {
+          "kind": "numeric",
+          "minimum": 18,
+          "maximum": 100
+        }
+      }
+    },
+    "expected": [
+      "D.value.annual_income",
+      "D.null.utilization",
+      "Q.missing",
+      "Q.duplicate",
+      "Q.schema"
+    ]
+  },
+  "binary": {
+    "name": "Binary classification",
+    "files": {
+      "current": "binary_current.csv",
+      "train": "binary_train.csv"
+    },
+    "config": {
+      "target": "outcome",
+      "prediction": "prediction",
+      "probability": "probability",
+      "positive": "1",
+      "features": [
+        "annual_income",
+        "age",
+        "utilization"
+      ],
+      "strategy": "random",
+      "preprocessing": "training only",
+      "adapter": true
+    },
+    "expected": []
+  },
+  "multi": {
+    "name": "Support triage",
+    "files": {
+      "current": "multi_current.csv"
+    },
+    "config": {
+      "target": "label",
+      "prediction": "predicted"
+    },
+    "expected": [
+      "Q.balance"
+    ]
+  },
+  "regression": {
+    "name": "Delivery cost",
+    "files": {
+      "current": "regression_current.csv",
+      "train": "regression_train.csv"
+    },
+    "config": {
+      "task": "regression",
+      "target": "cost",
+      "prediction": "estimate",
+      "rules": {
+        "cost": {
+          "kind": "numeric",
+          "minimum": 0
+        }
+      }
+    },
+    "expected": [
+      "Q.schema",
+      "Q.outliers",
+      "E.spread"
+    ]
+  },
+  "missing": {
+    "name": "Incomplete records",
+    "files": {
+      "current": "missing_current.csv"
+    },
+    "config": {
+      "target": "outcome",
+      "prediction": "prediction",
+      "probability": "probability",
+      "positive": "1",
+      "features": [
+        "annual_income",
+        "age",
+        "utilization"
+      ],
+      "strategy": "random",
+      "preprocessing": "training only",
+      "adapter": false
+    },
+    "expected": [
+      "Q.duplicate",
+      "Q.missing"
+    ]
+  },
+  "leak": {
+    "name": "Post-decision feature",
+    "files": {
+      "current": "leak_current.csv",
+      "train": "leak_train.csv"
+    },
+    "config": {
+      "target": "outcome",
+      "prediction": "prediction",
+      "probability": "probability",
+      "positive": "1",
+      "features": [
+        "annual_income",
+        "age",
+        "utilization",
+        "post_decision"
+      ],
+      "strategy": "random",
+      "preprocessing": "training only",
+      "adapter": false
+    },
+    "expected": [
+      "L.signal.post_decision",
+      "L.rows"
+    ]
+  },
+  "groups": {
+    "name": "Service eligibility",
+    "files": {
+      "current": "groups_current.csv"
+    },
+    "config": {
+      "target": "outcome",
+      "prediction": "prediction",
+      "positive": "1",
+      "group": "segment"
+    },
+    "expected": [
+      "F.group"
+    ]
+  }
+}

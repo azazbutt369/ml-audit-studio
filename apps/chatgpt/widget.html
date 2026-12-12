@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ML Audit Studio</title>
+<style>
+*{box-sizing:border-box}body{font:14px system-ui;color:light-dark(#202d4c,#e3e9ff);color-scheme:light dark;margin:16px}h2{font-size:18px;letter-spacing:-.5px}h2 span{color:#7566ff}select,input,button,textarea{font:inherit;border:1px solid #94a3b866;border-radius:8px;padding:9px;max-width:100%}button{cursor:pointer;text-align:left}button:hover{border-color:#7966ff}#run,#create{background:#5647dd;color:white}div,section{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}select{flex:1;min-width:0}textarea,pre,details{width:100%;font:12px/1.6 monospace}pre{overflow:auto;max-height:320px;white-space:pre-wrap;overflow-wrap:anywhere}#results{display:grid;grid-template-columns:1fr;max-height:320px;overflow:auto}#results button{display:flex;justify-content:space-between;gap:4px;background:transparent;font-size:13px}b{color:light-dark(#5246ce,#aba5ff)}.issue b{color:light-dark(#bf4d23,#ff9e80)}#state{font-size:13px}summary{cursor:pointer}fieldset{border:0;padding:0;margin:0;min-width:0}
+</style>
+<h2><span>◈</span> ML Audit Studio</h2><p id="state" role="status">Connecting to host…</p>
+<fieldset disabled><div><select aria-label="Synthetic dataset" id="demo"></select><button id="create">Create demo</button></div>
+<div><select aria-label="Workspace" id="space"></select><button id="refresh">Refresh</button></div>
+<section hidden id="panel" style="display:none"><details><summary>Fields & configuration</summary><pre id="fields"></pre><textarea rows="8" aria-label="Audit configuration" id="config"></textarea></details>
+<div><button id="run">Run audit</button><select id="runs" aria-label="Reports"></select><button id="view">View</button></div>
+<div><select id="baseline" aria-label="Compare with"></select><button id="compare">Compare</button></div></section>
+<div id="results"></div><pre id="evidence"></pre></fieldset>
+<script>/*bundle*/</script></html>

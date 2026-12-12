@@ -1,0 +1,7 @@
+-r requirements.in
+pytest
+pytest-cov
+hypothesis
+ruff
+playwright
+pypdf

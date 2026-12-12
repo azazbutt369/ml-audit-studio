@@ -1,0 +1,39 @@
+services:
+  studio:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DEMO_ONLY: ${DEMO_ONLY:-0}
+      AUDIT_TTL: ${AUDIT_TTL:-86400}
+    ports:
+      - "127.0.0.1:8111:8111"
+    volumes:
+      - data:/state
+    mem_limit: 3g
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8111/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+  mcp:
+    build:
+      context: .
+      dockerfile: apps/chatgpt/Dockerfile
+    depends_on:
+      studio:
+        condition: service_healthy
+    environment:
+      AUDIT_API: http://studio:8111
+      MCP_PUBLIC_HOST: ${MCP_PUBLIC_HOST:-localhost}
+      MCP_FILE_HOSTS: ${MCP_FILE_HOSTS:-}
+      MCP_WORKSPACE_KEY: ${MCP_WORKSPACE_KEY:-}
+    ports:
+      - "127.0.0.1:8112:8112"
+    mem_limit: 1g
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  data:
+

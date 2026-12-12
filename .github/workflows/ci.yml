@@ -1,0 +1,24 @@
+name: Validation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: python -m pip install -r dev.lock
+      - run: python -m playwright install --with-deps chromium
+      - run: ruff check apps packages tests sample_data studio.py && ruff format --check apps packages tests sample_data studio.py
+      - run: python studio.py build
+      - run: npm --prefix apps/web run lint
+      - run: python -m pytest -q --cov=packages/audit_core --cov=apps/api --cov=apps/chatgpt --cov-report=term-missing --cov-fail-under=80
+      - run: docker compose config --quiet && docker compose build
+
