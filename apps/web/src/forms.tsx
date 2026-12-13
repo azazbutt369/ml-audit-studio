@@ -4,12 +4,14 @@ import { Trash2, Upload, Play, ArrowRight } from "lucide-react";
 import { titles, modules, fmt, human, type Obj, type Space } from "./lib";
 
 export function Workspaces({
+  readOnly,
   spaces,
   demos,
   create,
   select,
   remove,
 }: {
+  readOnly: boolean;
   spaces: Space[];
   demos: Obj;
   create: (body: FormData) => void;
@@ -18,56 +20,58 @@ export function Workspaces({
 }) {
   return (
     <>
-      <form
-        className="card stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const data = new FormData(e.currentTarget);
-          for (const k of ["train", "reference"])
-            if (!(data.get(k) as File).name) data.delete(k);
-          create(data);
-        }}
-      >
-        <h2>Upload a dataset</h2>
-        <p>
-          CSV, XLSX or Parquet · 4 MiB, 20,000 rows and 60 columns per file. Use
-          a trusted local instance for private data. Workspaces expire after 24
-          hours by default. Access is tied to this tab.
-        </p>
-        <label>
-          Workspace name
-          <input
-            name="name"
-            placeholder="My evaluation"
-            required
-            maxLength={64}
-          />
-        </label>
-        <div className="grid3">
-          {["current", "train", "reference"].map((k, i) => (
-            <label key={k}>
-              {
-                [
-                  "Evaluation / current",
-                  "Training (optional)",
-                  "Reference (optional)",
-                ][i]
-              }
-              <input
-                name={k}
-                type="file"
-                accept=".csv,.xlsx,.parquet"
-                required={!i}
-              />
-            </label>
-          ))}
-        </div>
-        <Button className="self-start">
-          <Upload size={16} />
-          Upload & configure
-        </Button>
-      </form>
-      {spaces.length > 0 && (
+      {!readOnly && (
+        <form
+          className="card stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            for (const k of ["train", "reference"])
+              if (!(data.get(k) as File).name) data.delete(k);
+            create(data);
+          }}
+        >
+          <h2>Upload a dataset</h2>
+          <p>
+            CSV, XLSX or Parquet · 4 MiB, 20,000 rows and 60 columns per file.
+            Use a trusted local instance for private data. Workspaces expire
+            after 24 hours by default. Access is tied to this tab.
+          </p>
+          <label>
+            Workspace name
+            <input
+              name="name"
+              placeholder="My evaluation"
+              required
+              maxLength={64}
+            />
+          </label>
+          <div className="grid3">
+            {["current", "train", "reference"].map((k, i) => (
+              <label key={k}>
+                {
+                  [
+                    "Evaluation / current",
+                    "Training (optional)",
+                    "Reference (optional)",
+                  ][i]
+                }
+                <input
+                  name={k}
+                  type="file"
+                  accept=".csv,.xlsx,.parquet"
+                  required={!i}
+                />
+              </label>
+            ))}
+          </div>
+          <Button className="self-start">
+            <Upload size={16} />
+            Upload & configure
+          </Button>
+        </form>
+      )}
+      {!readOnly && spaces.length > 0 && (
         <section className="card stack">
           <h2>Session workspaces</h2>
           {spaces.map((s) => (
@@ -94,6 +98,7 @@ export function Workspaces({
             <Button
               variant="outline"
               onClick={() => {
+                if (readOnly) return select(spaces.find((s) => s.demo === k)!);
                 const data = new FormData();
                 data.set("demo", k);
                 create(data);
