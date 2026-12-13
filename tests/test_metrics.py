@@ -32,7 +32,9 @@ def test_binary_from_counts():
         np.mean([a > b for a in d.prob[d.y == 1] for b in d.prob[d.y == 0]])
     )
     prec, rec, _ = m.precision_recall_curve(d.y, d.prob)
-    assert scores["pr_auc"] == pytest.approx(-np.trapezoid(prec, rec))
+    assert data["curves"][0]["pr_auc_trapezoidal"] == pytest.approx(
+        -np.trapezoid(prec, rec)
+    )
     assert sum(z["n"] for z in data["calibration"]) == 8
     assert data["thresholds"][10]["f1"] == 0.75
     assert [e["row"] for e in data["errors"]] == [2, 3]

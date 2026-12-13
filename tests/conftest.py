@@ -10,6 +10,9 @@ import pytest
 tmp = tempfile.TemporaryDirectory()
 os.environ["AUDIT_DB"] = str(Path(tmp.name) / "test.sqlite")
 os.environ["DEMO_ONLY"] = "0"
+os.environ["PROTECTED_STORAGE"] = "1"
+os.environ["STUDIO_ACCESS_TOKEN"] = "test" * 12
+os.environ["MCP_TOKENS"] = "local" * 9 + "," + "other" * 9
 os.environ["MCP_FILE_HOSTS"] = ""
 
 

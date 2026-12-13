@@ -11,7 +11,7 @@ from apps.chatgpt.server import download
 from apps.api.worker import execute
 import base64
 
-h = {"X-Workspace-Key": "a" * 50}
+h = {"Authorization": "Bearer " + "test" * 12, "X-Workspace-Key": "a" * 50}
 api = TestClient(app, headers=h)
 url = "/api/workspaces"
 
@@ -53,11 +53,16 @@ def test_jobs_reports_isolation():
     assert report["status"] == "complete"
     assert report["data"]["metrics"]["accuracy"] == 0.75
     exported = api.get(r + "?format=json").json()
+    assert "errors" not in exported["data"] and exported["examples_redacted"]
+    assert api.get(r + "?format=json&redact_examples=false").json()["data"]["errors"]
     assert exported["findings"] == report["findings"]
     pdf = PdfReader(io.BytesIO(api.get(r + "?format=pdf").content))
     content = "".join(p.extract_text() for p in pdf.pages)
     assert "0.75" in content and all(f["id"] in content for f in exported["findings"])
-    stranger = TestClient(app, headers={"X-Workspace-Key": "b" * 50})
+    stranger = TestClient(
+        app,
+        headers={"Authorization": "Bearer " + "test" * 12, "X-Workspace-Key": "b" * 50},
+    )
     assert stranger.get(r).status_code == stranger.delete(w).status_code == 404
     assert api.delete(w).status_code == 200
     assert api.get(r).status_code == 404
