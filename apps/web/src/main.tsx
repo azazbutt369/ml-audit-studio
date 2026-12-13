@@ -88,7 +88,10 @@ function Results({ page, r }: { page: string; r: Run }) {
             )}
           />
           <Table title="Ranking metrics" rows={d.curves} />
-          <Table title="Calibration · deciles" rows={d.calibration} />
+          <Table
+            title="Calibration · equal-width probability bins"
+            rows={d.calibration}
+          />
           <Table title="Decision thresholds" rows={d.thresholds} />
         </>
       );
@@ -97,7 +100,23 @@ function Results({ page, r }: { page: string; r: Run }) {
         <>
           <Table title="Prediction quantiles" rows={d.segments} />
           {d.residuals && (
-            <Table title="Residual distribution" rows={[d.residuals]} />
+            <Table
+              title="Residual distribution · actual minus predicted"
+              rows={
+                d.residuals.counts?.map((rows: number, i: number) => ({
+                  interval:
+                    "[" +
+                    fmt(d.residuals.edges[i]) +
+                    ", " +
+                    fmt(d.residuals.edges[i + 1]) +
+                    (i === d.residuals.counts.length - 1 ? "]" : ")"),
+                  rows,
+                })) ??
+                Object.entries(d.residuals.top ?? {}).map(
+                  ([residual, rows]) => ({ residual, rows }),
+                )
+              }
+            />
           )}
           <Table
             title={
@@ -124,7 +143,7 @@ function Results({ page, r }: { page: string; r: Run }) {
       return (
         <Table
           title={
-            "Linear benchmark · " +
+            "Surrogate linear benchmark · " +
             d.benchmark?.output +
             " · row " +
             r.config.local_row
@@ -137,7 +156,7 @@ function Results({ page, r }: { page: string; r: Run }) {
         <>
           <Table
             title={
-              "Linear benchmark · " +
+              "Surrogate linear benchmark · " +
               (r.config.task === "regression" ? "MAE" : "error rate")
             }
             rows={d.stress}
@@ -151,6 +170,8 @@ function Results({ page, r }: { page: string; r: Run }) {
 }
 function App() {
   const [page, show] = useState("Overview"),
+    [locked, lock] = useState(false),
+    [readOnly, protect] = useState(true),
     [w, workspace] = useState<Space>(),
     [r, report] = useState<Run>(),
     [list, spaces] = useState<Space[]>([]),
@@ -182,6 +203,7 @@ function App() {
   }
   async function refresh() {
     const result = await api("");
+    protect(!!result.read_only);
     spaces(result.workspaces);
     examples(result.demos);
     return result.workspaces as Space[];
@@ -229,6 +251,8 @@ function App() {
     await select(s);
   }
   useEffect(() => {
+    const onLock = () => lock(true);
+    window.addEventListener("studio-locked", onLock);
     act(async () => {
       const all = await refresh();
       if (all.length) await select(all[0]);
@@ -245,8 +269,41 @@ function App() {
       }
     };
     window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("keydown", esc);
+      window.removeEventListener("studio-locked", onLock);
+    };
   }, []);
+  if (locked)
+    return (
+      <div className="mx-auto max-w-lg pt-24">
+        <form
+          className="card stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            sessionStorage.setItem(
+              "studio-access",
+              String(new FormData(e.currentTarget).get("token")),
+            );
+            location.reload();
+          }}
+        >
+          <h1>Private ML Audit Studio</h1>
+          <p>Use your local Studio access token. Access lasts for this tab.</p>
+          <label>
+            Access token
+            <input
+              name="token"
+              type="password"
+              autoComplete="off"
+              required
+              minLength={32}
+            />
+          </label>
+          <Button>Unlock studio</Button>
+        </form>
+      </div>
+    );
   const exportFile = (ext: string) =>
     w && r && act(() => download(w, r, ext), "Preparing report");
   const rows =
@@ -303,7 +360,7 @@ function App() {
         })}
         <div className="navfoot">
           <button onClick={() => go("Workspaces")}>
-            <Plus size={17} /> New workspace
+            <Plus size={17} /> {readOnly ? "Browse examples" : "New workspace"}
           </button>
         </div>
       </nav>
@@ -339,7 +396,7 @@ function App() {
             {w?.demo && (
               <span className="synthetic">
                 <FlaskConical size={13} />
-                Synthetic demo
+                {readOnly ? "Read-only demo" : "Synthetic demo"}
               </span>
             )}
           </div>
@@ -371,6 +428,7 @@ function App() {
                   </Button>
                 )}
                 <Button
+                  disabled={readOnly}
                   onClick={() =>
                     r
                       ? act(() => run(w, r.config), "Starting audit")
@@ -378,7 +436,7 @@ function App() {
                   }
                 >
                   <Play size={15} fill="currentColor" />
-                  {r ? "Run audit" : "Configure"}
+                  {readOnly ? "Fixed audit" : r ? "Run audit" : "Configure"}
                 </Button>
               </div>
             )}
@@ -393,6 +451,7 @@ function App() {
           )}
           {page === "Workspaces" ? (
             <Workspaces
+              readOnly={readOnly}
               spaces={list}
               demos={demos}
               create={(data) => act(() => create(data), "Validating dataset")}
@@ -410,16 +469,32 @@ function App() {
               }}
             />
           ) : w && page === "Settings" ? (
-            <Settings
-              key={w.id}
-              w={w}
-              run={(c) => act(() => run(w, c), "Starting audit")}
-            />
+            readOnly ? (
+              <section className="card stack">
+                <h2>Fixed synthetic configuration</h2>
+                <p>
+                  Run a private instance to change settings or upload files.
+                </p>
+                <pre>{JSON.stringify(w.config, null, 2)}</pre>
+              </section>
+            ) : (
+              <Settings
+                key={w.id}
+                w={w}
+                run={(c) => act(() => run(w, c), "Starting audit")}
+              />
+            )
           ) : w && r ? (
             <div className="stack" key={r.id + page}>
               {page === "Reports" ? (
                 <>
                   <section className="card stack">
+                    {!w.demo && (
+                      <p>
+                        Downloads omit row examples. Group names, category
+                        values and other evidence can still be sensitive.
+                      </p>
+                    )}
                     <h2>Evidence package · {r.id.slice(0, 6)}</h2>
                     <div className="actions">
                       {["pdf", "json"].map((ext) => (
@@ -513,7 +588,17 @@ function App() {
                       </div>
                     </>
                   ) : (
-                    <Results page={page} r={r} />
+                    <>
+                      {["Robustness", "Explainability"].includes(page) && (
+                        <p className="card">
+                          <strong>Surrogate linear benchmark</strong> · These
+                          results describe a separate model fitted here. The
+                          model behind your uploaded predictions was never
+                          accessed.
+                        </p>
+                      )}
+                      <Results page={page} r={r} />
+                    </>
                   )}
                   {rows.length ? (
                     <Findings

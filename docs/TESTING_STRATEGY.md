@@ -1,5 +1,32 @@
 # Validation strategy and results
 
+## Remediation suite
+
+Install Python 3.12 and Node 24, activate a clean environment in the repository root and leave 8111, 8112 and 8125–8127 free. validation.lock extends the original dev.lock with pinned scientific reference packages. No original Python or npm package version was upgraded. Windows-only pins cover additional conditional requirements. Without the optional reference packages three tests skip. A gate run requires zero skips.
+
+```bash
+python -m pip install -r validation.lock
+python -m pip check
+python studio.py build
+python -m playwright install chromium
+ruff check apps packages tests sample_data studio.py secure_tunnel.py
+ruff format --check apps packages tests sample_data studio.py secure_tunnel.py
+npm --prefix apps/web run lint
+python -m pytest -v --cov=packages/audit_core --cov=apps --cov-report=term-missing --cov-fail-under=80 --durations=10
+python secure_tunnel.py --preflight
+docker compose config --quiet
+docker compose build
+```
+
+The Linux run used CHROMIUM_PATH pointing to Chromium 158.0.8127.0 from @sparticuz/chromium. The browser executable is separate from the repository. The host bridge is a test harness. Integration tests start the real API and MCP servers on loopback, with disposable datasets. Never run tests against an operational client instance.
+
+To compare the unmodified and corrected checks, use the bundle to check out 820fbf7 and the remediation branch in separate directories. Use dev.lock with the baseline. In a shell, point PYTHONPATH to the target root and its packages directory and run the same evidence/calibration.py or evidence/reproduce.py from this docs directory. Paths are separated by a colon on Linux and a semicolon on Windows. Input generation uses local synthetic data only. See the [readiness decision](PRODUCTION_READINESS_REPORT.md) and [full execution log](evidence/full.log). Timing and Hypothesis draws may vary between runs.
+
+## Original record
+
+The following describes the pre-remediation developer suite. See evidence/baseline.log for its independent rerun. The original methodology and validation record are retained for provenance.
+
+
 ## Reproduce
 
 Use the repository root and an activated clean Python 3.12 environment. Close manually started servers on ports 8111 and 8112 first.

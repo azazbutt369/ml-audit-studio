@@ -6,8 +6,27 @@ from scipy.stats import (
     fisher_exact,
     false_discovery_control,
 )
-from .base import labels, UNCLEAR
+from .base import labels, UNCLEAR, SKIP
 from .evaluation import pairs
+
+
+def sparse_test(a, b, seed):
+    # Integer numerator of TV avoids floating-point differences at ties.
+    from scipy.stats import random_table
+
+    pooled = (a + b).astype(int)
+    n, m = int(a.sum()), int(b.sum())
+    statistic = np.abs(a * m - b * n).sum()
+    rng = np.random.default_rng(seed)
+    hits = 0
+    for offset in range(0, 19999, 500):
+        tables = random_table.rvs(
+            [n, m], pooled, size=min(500, 19999 - offset), random_state=rng
+        )
+        hits += int(
+            (np.abs(tables[:, 0] * m - tables[:, 1] * n).sum(axis=1) >= statistic).sum()
+        )
+    return (1 + hits) / 20000
 
 
 def drift(a):
@@ -19,7 +38,7 @@ def drift(a):
             "Distribution comparison",
             "Add a reference dataset.",
         )
-    if not (a.features or c.prediction or c.probability or c.probabilities):
+    if not (a.features or c.target or c.prediction or c.probability or c.probabilities):
         a.skip(
             "Drift",
             "D.features",
@@ -30,7 +49,11 @@ def drift(a):
     plots = {}
     for k in dict.fromkeys(
         a.features
-        + [v for v in [c.prediction, c.probability, *c.probabilities.values()] if v]
+        + [
+            v
+            for v in [c.target, c.prediction, c.probability, *c.probabilities.values()]
+            if v
+        ]
     ):
         if k not in r:
             a.skip(
@@ -50,7 +73,9 @@ def drift(a):
                 len(r),
                 len(d),
                 abs(u.mean() - v.mean()),
-                fisher_exact(missing).pvalue,
+                fisher_exact(missing).pvalue
+                if min(len(r), len(d)) >= 20 and 0 < u.sum() + v.sum() < len(r) + len(d)
+                else None,
                 "Fisher exact test, absolute missing-rate difference",
             )
         )
@@ -65,10 +90,10 @@ def drift(a):
             )
             continue
         if all(pd.api.types.is_numeric_dtype(z) for z in [x, y]) and not (
-            k == c.prediction and c.task == "classification"
+            k in (c.target, c.prediction) and c.task == "classification"
         ):
-            effect, p = ks_2samp(x, y, method="asymp")
-            method = "Two-sample KS distance, continuous observations assumed. Ties affect p."
+            effect, p = ks_2samp(x, y, method="auto")
+            method = "Two-sample KS distance (SciPy auto), continuous observations assumed. Ties affect p."
             bins = np.histogram_bin_edges(pd.concat([x, y]).astype(float), bins=30)
             A, B = [np.histogram(z, bins=bins)[0] for z in [x, y]]
             plots[k] = [
@@ -83,15 +108,24 @@ def drift(a):
             A, B = (
                 pd.concat([labels(z).value_counts() for z in [x, y]], axis=1)
                 .fillna(0)
+                .sort_index()
                 .values.T
             )
             effect = abs(A / A.sum() - B / B.sum()).sum() / 2
             method = "Pearson chi-square, total variation distance"
-            p = 1.0
+            p = None
             if len(A) > 1:
                 _, p, _, exp = chi2_contingency([A, B], correction=False)
                 if exp.min() < 5:
-                    p = None
+                    if len(A) == 2:
+                        p = fisher_exact([A, B]).pvalue
+                        method = "Two-sided Fisher exact, total variation distance"
+                    elif len(A) <= 128:
+                        p = sparse_test(A, B, c.seed)
+                        method = f"Conditional Monte Carlo TV distance, 19999 random tables with fixed margins, plus-one p, seed {c.seed}"
+                    else:
+                        p = None
+                        method = "Sparse table exceeds 128-level simulation cap. Descriptive total variation only"
         tests.append(("value", k, len(x), len(y), effect, p, method))
     valid = [row[5] for row in tests if row[5] is not None]
     corrected = iter(false_discovery_control(valid, method="by") if valid else [])
@@ -99,18 +133,40 @@ def drift(a):
     for kind, k, n, m, e, p, method in tests:
         q = next(corrected) if p is not None else None
         state = (
-            UNCLEAR if q is None or min(n, m) < 20 else q < c.alpha and e >= c.effect
+            UNCLEAR
+            if min(n, m) < 20
+            else SKIP
+            if p is None and e == 0
+            else UNCLEAR
+            if q is None
+            else q < c.alpha and e >= c.effect
         )
         a.add(
             "Drift",
             "D." + kind + "." + k,
             k + (" · missingness" if kind == "null" else " · distribution"),
             state,
-            dict(effect=e, p=p, q=q, reference_n=n, current_n=m),
+            dict(
+                effect=e,
+                p=p,
+                q=q,
+                reference_n=n,
+                current_n=m,
+                family_size=len(valid),
+                reason=(
+                    "Insufficient sample"
+                    if min(n, m) < 20
+                    else "No pooled variation"
+                    if e == 0
+                    else "Sparse level limit"
+                )
+                if p is None
+                else None,
+            ),
             f"BY q < {c.alpha} and effect ≥ {c.effect}",
             method
             + ". Independent samples. Benjamini–Yekutieli across eligible shift tests.",
-            "Small samples or expected cells below five restrict inference. Shift alone does not establish degradation.",
+            "Need 20 per cohort. Constant categorical margins are untested. Monte Carlo p has finite resolution. Shift alone does not establish degradation.",
             "Inspect collection changes and evaluate on new labels.",
             m,
         )

@@ -99,7 +99,7 @@ def test_drift_held_out():
     small = run(now.iloc[:10], c, reference=ref)
     assert get(small, "D.value.x")["status"] == "inconclusive"
     sparse = run(now.assign(cat=["rare"] + ["a"] * 1499), c, reference=ref)
-    assert get(sparse, "D.value.cat")["status"] == "inconclusive"
+    assert get(sparse, "D.value.cat")["status"] == "issue detected"
 
 
 def test_fairness_denominators():

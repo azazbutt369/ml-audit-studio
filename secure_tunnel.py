@@ -24,6 +24,17 @@ MCP = "http://127.0.0.1:8112/mcp"
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+TUNNEL_CLIENT_VERSION = "v0.0.23"
+CHECKSUMS = {
+    "tunnel-client-v0.0.23-darwin-amd64.zip": "26de56db159b428c583e29ddeaf5fdce29847c42bf9cd3b2e05c33ff9fdf11ee",
+    "tunnel-client-v0.0.23-darwin-arm64.zip": "945de1baef2786169f61ea487e6ba5d97ceaa675fa4d4be6f96908eba70232e7",
+    "tunnel-client-v0.0.23-linux-amd64.zip": "efec9415c4a565f569d93cb535782428bf53d0ec9566afbb80a352e8525c192f",
+    "tunnel-client-v0.0.23-linux-arm64.zip": "eb2613d8d6dbcfdb6ed1babf9e7cedb031a4294e9ebddeead74b59621a06787a",
+    "tunnel-client-v0.0.23-windows-amd64.zip": "9a6916c05318ec1eca4caeb2b1706e6f888560476633784aa93b887519bc5e36",
+    "tunnel-client-v0.0.23-windows-arm64.zip": "29e8c117560d0ec4b81c0ae4ce99d9469a4070a6c842ce18af8f46a0c7270ba1",
+}
+
+
 def release():
     arch = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch64": "arm64"}[
         platform.machine().lower()
@@ -31,14 +42,10 @@ def release():
     system = platform.system().lower()
     name = "tunnel-client" + (".exe" if system == "windows" else "")
     BIN.mkdir(mode=0o700, parents=True, exist_ok=True)
-    url = "https://api.github.com/repos/openai/tunnel-client/releases/latest"
-    with urllib.request.urlopen(url, timeout=30) as response:
-        meta = json.load(response)
-    tag = meta["tag_name"]
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
-        raise SystemExit("Unexpected release tag")
+    tag = TUNNEL_CLIENT_VERSION
     asset = f"tunnel-client-{tag}-{system}-{arch}.zip"
-    entry = next(v for v in meta["assets"] if v["name"] == asset)
+    if asset not in CHECKSUMS:
+        raise SystemExit("Unpinned tunnel platform")
     archive = BIN / asset
     if not archive.exists():
         with (
@@ -49,9 +56,7 @@ def release():
             archive.open("wb") as target,
         ):
             shutil.copyfileobj(remote, target)
-    if "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest() != entry.get(
-        "digest"
-    ):
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != CHECKSUMS[asset]:
         archive.unlink()
         raise SystemExit("Tunnel client checksum mismatch. Download aborted.")
     binary = BIN / name
@@ -94,7 +99,9 @@ def main():
             MCP_BIND="127.0.0.1",
             MCP_PUBLIC_HOST="localhost",
             MCP_FILE_HOSTS="",
-            MCP_WORKSPACE_KEY="",
+            MCP_TOKENS="",
+            STUDIO_ACCESS_TOKEN="",
+            PROTECTED_STORAGE="0",
             AUDIT_DB=str(Path(temp) / "synthetic.sqlite"),
             AUDIT_API="http://127.0.0.1:8111",
             PYTHONPATH=str(ROOT / "packages"),
@@ -104,6 +111,7 @@ def main():
                 [
                     "uvicorn",
                     "apps.api.main:app",
+                    "--no-proxy-headers",
                     "--host",
                     "127.0.0.1",
                     "--port",

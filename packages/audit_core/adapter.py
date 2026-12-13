@@ -49,6 +49,11 @@ def adapter(a):
         test = labels(test).where(test.notna())
         if not set(test.dropna()) <= set(y):
             return skip("Evaluation labels must match training classes.")
+        positive = c.positive or sorted(set(y))[-1]
+        if y.nunique() != 2 or positive not in set(y):
+            return skip("Choose a positive label from the two training classes.")
+        y = y.eq(positive).astype(int)
+        test = test.eq(positive).astype(float).where(test.notna())
     median = x.median()
     scaler = StandardScaler()
     X = scaler.fit_transform(x.fillna(median))
@@ -68,7 +73,7 @@ def adapter(a):
         scales=scaler.scale_,
         coefficients=model.coef_.ravel(),
         intercept=float(np.ravel(model.intercept_)[0]),
-        output=str(model.classes_[1]) + " log odds" if cls else "response",
+        output=positive + " log odds" if cls else "response",
     )
     a.data["benchmark"] = details
     eligible = test.notna().to_numpy()
@@ -95,6 +100,7 @@ def adapter(a):
                     feature=col,
                     mean_abs_shap=np.abs(shap[:, j]).mean(),
                     local_shap=shap[c.local_row, j],
+                    permutation_sd=np.std(changes, ddof=1) if changes else None,
                     permutation_loss=np.mean(changes) if changes else None,
                 )
             )
@@ -124,17 +130,19 @@ def adapter(a):
                 "Benchmark stress",
                 "Provide current ground truth.",
             )
-        rng = np.random.default_rng(c.seed)
-        mask = rng.random(Z.shape) < c.stress
-        noisy = Z + rng.normal(0, c.stress, Z.shape)
+        seeds = [c.seed + i for i in range(5)]
         base = baseline
         rows = []
 
         segments = []
         masks = {}
         if c.group and 2 <= d[c.group].nunique() <= 30:
-            group = d.loc[eligible, c.group]
-            masks = {str(k): group.eq(k).to_numpy() for k in group.dropna().unique()}
+            raw = d.loc[eligible, c.group]
+            group = labels(raw).where(raw.notna())
+            masks = {
+                str(k): group.eq(k).fillna(False).to_numpy(bool)
+                for k in group.dropna().unique()
+            }
 
         def row_loss(m):
             result = model.predict(m[eligible])
@@ -142,35 +150,47 @@ def adapter(a):
 
         original = row_loss(Z)
 
-        def scenario(name, m):
-            errors = row_loss(m)
-            value = float(errors.mean())
+        def scenario(name, errors):
+            def stats(before, values):
+                after = values.mean()
+                return dict(
+                    scenario=name,
+                    baseline=before,
+                    loss=after,
+                    degradation=after - before,
+                    loss_sd=values.std(ddof=1) if len(values) > 1 else None,
+                    repeats=len(values),
+                )
+
             for key, subset in masks.items():
-                before = original[subset].mean()
-                after = errors[subset].mean()
                 segments.append(
                     dict(
-                        scenario=name,
                         group=key,
                         n=subset.sum(),
                         insufficient=subset.sum() < c.min_group,
-                        baseline=before,
-                        loss=after,
-                        degradation=after - before,
+                        **stats(
+                            original[subset].mean(), errors[:, subset].mean(axis=1)
+                        ),
                     )
                 )
-            rows.append(
-                dict(scenario=name, baseline=base, loss=value, degradation=value - base)
-            )
+            rows.append(stats(base, errors.mean(axis=1)))
 
-        scenario(
-            "Random masking", np.where(mask, scaler.transform(median.to_frame().T), Z)
-        )
-        scenario("Gaussian noise", noisy)
+        masked, noisy = [], []
+        fill = scaler.transform(median.to_frame().T)
+        for seed in seeds:
+            rng = np.random.default_rng(seed)
+            masked.append(row_loss(np.where(rng.random(Z.shape) < c.stress, fill, Z)))
+            noisy.append(row_loss(Z + rng.normal(0, c.stress, Z.shape)))
+        scenario("Random masking", np.array(masked))
+        scenario("Gaussian noise", np.array(noisy))
         for j, col in enumerate(cols):
-            pert = Z.copy()
-            pert[:, j] += c.stress
-            scenario("Shift " + col, pert)
+            for sign in (1, -1):
+                pert = Z.copy()
+                pert[:, j] += sign * c.stress
+                scenario(
+                    ("Shift + " if sign == 1 else "Shift - ") + col,
+                    row_loss(pert)[None, :],
+                )
         a.data["stress"] = rows
         if segments:
             a.data["stress_groups"] = segments
@@ -187,7 +207,7 @@ def adapter(a):
                 },
                 f"Descriptive only, flag groups below {c.min_group} rows.",
                 "Recalculate paired benchmark losses by observed group for each scenario.",
-                "One realization, estimates in small groups are unstable.",
+                "Five random replicates, deterministic shifts. Estimates in small groups are unstable.",
                 "Inspect group sizes and repeat with new seeds.",
                 sum(v.sum() for v in masks.values()),
             )
@@ -199,12 +219,13 @@ def adapter(a):
             dict(
                 loss="error rate" if cls else "MAE",
                 seed=c.seed,
+                seeds=seeds,
                 level=c.stress,
                 results=rows,
             ),
             "Descriptive changes against unperturbed benchmark",
-            "PCG64 row-major Bernoulli replacement by training median, then independent Gaussian noise and single-column positive shifts in training SD units. Each scenario starts from baseline.",
-            "One realization. Synthetic perturbations may violate dependencies. Applies only to the benchmark.",
+            "PCG64 row-major Bernoulli replacement by training median, then independent Gaussian noise and single-column ± shifts in training SD units. Each scenario starts from baseline.",
+            "Sample SD describes simulation variability only. Synthetic perturbations may violate dependencies. Applies only to the benchmark.",
             "Assess realistic disturbances and repeat under other seeds.",
             len(truth),
         )

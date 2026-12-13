@@ -23,7 +23,9 @@ def test_nulls_and_imbalanced_fairness():
             target="y", prediction="p", group="g", positive="1", modules=["Fairness"]
         ),
     )["findings"][0]
-    assert f["status"] == "inconclusive" and f["evidence"]["equalised_odds"] is None
+    # Accuracy has a supported 50-point gap even though conditional rates lack support.
+    assert f["status"] == "issue detected" and f["evidence"]["equalised_odds"] is None
+    assert f["evidence"]["bounds"]["accuracy"]["lower"] > 0.1
 
 
 def test_group_stress_and_regression():
@@ -46,7 +48,7 @@ def test_group_stress_and_regression():
         train=d.assign(x=d.x - 100, y=d.y - 100),
     )
     assert result["data"]["groups"][0]["mae"] == 49
-    assert len(result["data"]["stress_groups"]) == 6
+    assert len(result["data"]["stress_groups"]) == 8
     assert all(r["n"] == 50 for r in result["data"]["stress_groups"])
 
 
@@ -67,7 +69,17 @@ def test_reject_formulas():
         parse(b.getvalue(), "xlsx")
 
 
+real_dns = server.socket.getaddrinfo
+
+
+def fake_dns(host, *args, **kwargs):
+    if host == "files.example.org":
+        return [(None, None, None, None, ("93.184.216.34", 443))]
+    return real_dns(host, *args, **kwargs)
+
+
 def test_attachment_transport(monkeypatch):
+    monkeypatch.setattr(server.socket, "getaddrinfo", fake_dns)
     monkeypatch.setenv("MCP_FILE_HOSTS", "files.example.org")
 
     class Stream(httpx.SyncByteStream):
@@ -114,6 +126,7 @@ def test_all_examples_use_ingestion_path():
 def test_mcp_import_with_authorized_file(live, monkeypatch):
     from contextlib import contextmanager
 
+    monkeypatch.setattr(server.socket, "getaddrinfo", fake_dns)
     monkeypatch.setenv("MCP_FILE_HOSTS", "files.example.org")
 
     class Body(httpx.SyncByteStream):
@@ -123,9 +136,20 @@ def test_mcp_import_with_authorized_file(live, monkeypatch):
     @contextmanager
     def authorized(*args, **kwargs):
         assert kwargs["follow_redirects"] is False
-        yield httpx.Response(200, request=httpx.Request("GET", args[1]), stream=Body())
+        assert args[2].host == "93.184.216.34"
+        assert (
+            kwargs["extensions"]["sni_hostname"]
+            == kwargs["headers"]["Host"]
+            == "files.example.org"
+        )
+        yield httpx.Response(200, request=httpx.Request("GET", args[2]), stream=Body())
 
-    monkeypatch.setattr(httpx, "stream", authorized)
+    monkeypatch.setattr(httpx.Client, "stream", authorized)
+    monkeypatch.setattr(
+        server,
+        "private_key",
+        type("Identity", (), {"get": lambda self: "unittest" * 6})(),
+    )
     w = server.import_dataset(
         {
             "file_id": "1",

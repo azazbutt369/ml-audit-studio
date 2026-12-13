@@ -53,6 +53,10 @@ async function select() {
   );
 }
 async function render(data, id) {
+  el("config").readOnly = !!data.read_only;
+  el("create").textContent = data.read_only ? "Open example" : "Create demo";
+  el("run").textContent = data.read_only ? "Show fixed audit" : "Run audit";
+  el("compare").hidden = el("baseline").hidden = !!data.read_only;
   options(
     "demo",
     Object.entries(data.demos).map(([k, v]) => [k, v.name]),
@@ -113,6 +117,12 @@ el("run").onclick = action(async () => {
     });
   await render(await call("list_workspaces"), id);
   display(r);
+  for (let i = 0; r.status === "running" && i < 80; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const update = await call("report_summary", { ...wid(), run_id: r.run_id });
+    display(update);
+    if (update.status !== "running") break;
+  }
 });
 el("view").onclick = action(async () =>
   display(await call("report_summary", { ...wid(), run_id: value("runs") })),

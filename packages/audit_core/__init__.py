@@ -26,7 +26,35 @@ def clean(x):
 
 
 def run(current, config, train=None, reference=None):
-    a = Audit(current, config, train, reference)
+    invalid = {}
+
+    def sanitize(frame, role):
+        if frame is None:
+            return None
+        safe = frame.replace([np.inf, -np.inf], np.nan)
+        counts = (safe.isna() & frame.notna()).sum()
+        if counts.any():
+            invalid[role] = counts[counts > 0].to_dict()
+        return safe
+
+    a = Audit(
+        sanitize(current, "current"),
+        config,
+        sanitize(train, "train"),
+        sanitize(reference, "reference"),
+    )
+    if invalid:
+        a.add(
+            "Quality",
+            "Q.nonfinite",
+            "Non-finite values",
+            True,
+            invalid,
+            "Any numeric infinity",
+            "Count signed infinities by role and column, treat as missing in all modules.",
+            "Input fingerprints retain original values. Counts may overlap missingness.",
+            "Inspect overflow and source units.",
+        )
     inputs = {}
     for name, d in [("current", current), ("train", train), ("reference", reference)]:
         if d is None:
@@ -53,17 +81,17 @@ def run(current, config, train=None, reference=None):
             features=a.features,
             versions=dict(
                 python=platform.python_version(),
-                engine="1.0.0",
+                engine="1.1.0",
                 **{k: version(k) for k in ["numpy", "pandas", "scikit-learn", "scipy"]},
             ),
             findings=a.findings,
             data=a.data,
             definitions={
                 "accuracy": "Correct / complete pairs. Precision = TP / predicted positives. Recall = TP / actual positives. F1 = harmonic mean. Micro pools decisions, weighted uses support.",
-                "probabilities": "ROC integrates TPR over FPR. PR integrates precision over recall. Log loss is mean negative log true probability clipped at machine epsilon. Brier is mean squared binary error or summed squared multiclass error per row.",
-                "regression": "MAE averages absolute errors. MSE averages squares, RMSE is its root. R² = 1 − SSE / centered total squares. MAPE averages eligible absolute relative errors × 100.",
+                "probabilities": "ROC integrates TPR over FPR. Average precision weights precision by recall increments. PR trapezoids interpolate linearly and may overstate performance with ties. Log loss is mean negative log true probability clipped at machine epsilon. Brier is mean squared binary error or summed squared multiclass error per row.",
+                "regression": "MAE averages absolute errors. MSE averages squares, RMSE is its root. R² = 1 − SSE / centered total squares. MAPE averages eligible absolute relative errors × 100. WAPE divides total absolute error by total absolute target × 100 (null if zero denominator). sMAPE averages 200 × |error|/(|target|+|prediction|), counting 0/0 as zero.",
                 "fairness": "Selection is predicted positive fraction. TPR and FPR condition on positives and negatives respectively. Parity compares selection rates.",
-                "evidence": "IDs reference checks. n is current sample size unless indicated. Descriptive eligibility passes imply no quality guarantee. Unselected modules are not tested.",
+                "evidence": "IDs reference checks. n is current sample size unless indicated. Descriptive metrics have no acceptance rule and remain inconclusive. Unselected modules are not tested.",
             },
         )
     )
