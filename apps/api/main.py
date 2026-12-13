@@ -1,5 +1,9 @@
 from pathlib import Path
 import base64
+import tempfile
+from apps.access import DEMO, Limit, authenticated, valid_secret, reject
+from .demo import materialize
+import logging
 import os
 import hashlib
 import json
@@ -31,14 +35,28 @@ from .report import pdf
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "sample_data"
-catalog = json.loads((SAMPLES / "catalog.json").read_text())
+catalog = json.loads((SAMPLES / "catalog.json").read_text(encoding="utf-8"))
 DB = Path(os.getenv("AUDIT_DB", ROOT / ".private/studio.sqlite"))
-DB.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+access_token = os.getenv("STUDIO_ACCESS_TOKEN", "")
+traffic = Limit()
+if not DEMO:
+    if not valid_secret(access_token) or os.getenv("PROTECTED_STORAGE") != "1":
+        raise RuntimeError(
+            "Private mode requires STUDIO_ACCESS_TOKEN and PROTECTED_STORAGE=1 on a protected volume."
+        )
+    DB.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+    if os.name == "posix" and (
+        DB.parent.stat().st_mode & 0o077 or DB.parent.stat().st_uid != os.getuid()
+    ):
+        raise RuntimeError("Use a dedicated owner-only directory for AUDIT_DB.")
+    tempfile.tempdir = str(DB.parent.resolve())
 pool = ThreadPoolExecutor(max_workers=2)
 slots = threading.BoundedSemaphore(6)
 parsers = threading.BoundedSemaphore(2)
 app = FastAPI(title="ML Audit Studio", docs_url=None, redoc_url=None, openapi_url=None)
 TTL = int(os.getenv("AUDIT_TTL", "86400"))
+if not 1 <= TTL <= 604800:
+    raise RuntimeError("Retention must be 1 to 604800 seconds")
 
 
 @contextmanager
@@ -54,32 +72,49 @@ def database():
         conn.close()
 
 
-with database() as db:
-    db.executescript("""
-    CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY, owner TEXT, name TEXT, demo TEXT, files TEXT, info TEXT, config TEXT, created REAL);
-    CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, workspace TEXT REFERENCES workspaces ON DELETE CASCADE, status TEXT, report TEXT, created REAL);
-    UPDATE runs SET status='failed' WHERE status='running';
-    """)
-DB.chmod(0o600)
+if not DEMO:
+    with database() as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY, owner TEXT, name TEXT, demo TEXT, files TEXT, info TEXT, config TEXT, created REAL);
+        CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, workspace TEXT REFERENCES workspaces ON DELETE CASCADE, status TEXT, report TEXT, created REAL);
+        UPDATE runs SET status='failed' WHERE status='running';
+        """)
+    DB.chmod(0o600)
 
 
 def cleanup():
     with database() as db:
         db.execute("DELETE FROM workspaces WHERE created<?", (time.time() - TTL,))
+        db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def sweeper():
     while True:
         time.sleep(300)
-        cleanup()
+        try:
+            cleanup()
+        except sqlite3.Error:
+            logging.warning("Storage sweep deferred until next cycle")
 
 
-cleanup()
-threading.Thread(target=sweeper, daemon=True).start()
+if not DEMO:
+    cleanup()
+    threading.Thread(target=sweeper, daemon=True).start()
 
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
+    if request.url.path.startswith("/api/") and request.url.path != "/api/health":
+        if not traffic.allow(request.client.host if request.client else "unknown"):
+            return reject(429, "Request limit reached. Retry next minute.")
+        if DEMO and request.method != "GET":
+            return reject(403, "Read-only synthetic demonstration")
+        if not DEMO and not authenticated(
+            request.headers.get("authorization", ""), [access_token]
+        ):
+            return reject(401, "Private access token required")
     if request.method == "POST":
         length = request.headers.get("content-length", "")
         if (
@@ -99,7 +134,8 @@ async def guard(request: Request, call_next):
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "X-Frame-Options": "DENY",
-            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; connect-src 'self'",
         }
     )
     return response
@@ -116,21 +152,28 @@ async def invalid(request, exc):
 
 
 def owner(x_workspace_key: str = Header("")):
+    if DEMO:
+        return "synthetic"
     if not re.fullmatch("[a-zA-Z0-9_-]{32,128}", x_workspace_key):
         raise HTTPException(401, "Workspace key required")
     return hashlib.sha256(x_workspace_key.encode()).hexdigest()
 
 
-def process(payload):
-    env = {
+def worker_env():
+    return {
         **{
             k: v
             for k, v in os.environ.items()
-            if k
+            if k.upper()
             in {
                 "PATH",
                 "HOME",
                 "SYSTEMROOT",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "USERPROFILE",
+                "WINDIR",
+                "PYTHONNOUSERSITE",
                 "TEMP",
                 "TMP",
                 "LANG",
@@ -144,22 +187,51 @@ def process(payload):
         "ARROW_DEFAULT_MEMORY_POOL": "system",
         "PYTHONPATH": str(ROOT / "packages"),
     }
-    p = subprocess.run(
-        [sys.executable, "-m", "apps.api.worker"],
-        input=json.dumps(payload),
-        text=True,
+
+
+def bounded_process(command, body, maximum=10_000_000, timeout=50):
+    # Worker reads its entire request before writing. Timer also covers blocked I/O.
+    with subprocess.Popen(
+        command,
         cwd=ROOT,
-        capture_output=True,
-        timeout=50,
-        env=env,
+        env=worker_env(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as child:
+        timer = threading.Timer(timeout, child.kill)
+        timer.start()
+        try:
+            child.stdin.write(body)
+            child.stdin.close()
+            output = child.stdout.read(maximum + 1)
+            if len(output) > maximum or child.wait():
+                raise ValueError("Analysis failed or exceeded output limit")
+            return output
+        finally:
+            timer.cancel()
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+
+
+def process(payload):
+    return json.loads(
+        bounded_process(
+            [sys.executable, "-m", "apps.api.worker"], json.dumps(payload).encode()
+        )
     )
-    if p.returncode or len(p.stdout) > 10_000_000:
-        raise ValueError("Analysis failed")
-    return json.loads(p.stdout)
 
 
 def encode(ext, raw):
     return ext, base64.b64encode(raw).decode()
+
+
+demo_spaces, demo_reports = materialize(SAMPLES, catalog, encode) if DEMO else ([], {})
+
+
+# Bound serving cost even if every visitor requests every synthetic PDF.
+demo_pdfs = {key: pdf(report) for key, report in demo_reports.items()}
 
 
 def get_space(db, w, user):
@@ -192,11 +264,20 @@ def describe(db, row):
 
 @app.get("/api/health")
 def health():
-    return {"ready": True}
+    return {"ready": True, "read_only": DEMO}
 
 
 @app.get("/api/workspaces")
 def spaces(user=Depends(owner)):
+    if DEMO:
+        return dict(
+            read_only=True,
+            demos={
+                k: dict(name=v["name"], expected=v["expected"])
+                for k, v in catalog.items()
+            },
+            workspaces=demo_spaces,
+        )
     with database() as db:
         return dict(
             demos={
@@ -234,7 +315,7 @@ def create(
             for k, v in sample["files"].items()
         }
     else:
-        if os.getenv("DEMO_ONLY") == "1":
+        if DEMO:
             raise HTTPException(403, "Uploads disabled")
         if not current or not name.isprintable() or not name.strip():
             raise HTTPException(422, "Provide a name and evaluation dataset")
@@ -316,67 +397,87 @@ def job(w, r, user, c):
     except Exception:
         with database() as db:
             db.execute("UPDATE runs SET status='failed' WHERE id=?", (r,))
-    finally:
-        slots.release()
 
 
 @app.post("/api/workspaces/{w}/runs", status_code=202)
 def start(w: str, c: Config, user=Depends(owner)):
     r = uuid.uuid4().hex
-    with database() as db:
-        db.execute("BEGIN IMMEDIATE")
-        row = get_space(db, w, user)
-        info = json.loads(row["info"])["current"]
-        try:
-            import pandas as pd
+    acquired = False
+    try:
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = get_space(db, w, user)
+            info = json.loads(row["info"])["current"]
+            try:
+                import pandas as pd
 
-            c.validate_data(
-                pd.DataFrame(index=range(info["rows"]), columns=info["columns"])
+                c.validate_data(
+                    pd.DataFrame(index=range(info["rows"]), columns=info["columns"])
+                )
+            except ValueError:
+                raise HTTPException(
+                    422, "Check repeated roles, feature selection and row index."
+                ) from None
+            if (
+                db.execute(
+                    "SELECT count(*) FROM runs WHERE workspace=?", (w,)
+                ).fetchone()[0]
+                >= 20
+            ):
+                raise HTTPException(429, "20 runs per workspace")
+            if not slots.acquire(False):
+                raise HTTPException(429, "Audit queue full")
+            acquired = True
+            db.execute(
+                "INSERT INTO runs VALUES(?,?,?,NULL,?)", (r, w, "running", time.time())
             )
-        except ValueError:
-            raise HTTPException(
-                422, "Check repeated roles, feature selection and row index."
-            ) from None
-        if (
-            db.execute("SELECT count(*) FROM runs WHERE workspace=?", (w,)).fetchone()[
-                0
-            ]
-            >= 20
-        ):
-            raise HTTPException(429, "20 runs per workspace")
-        if not slots.acquire(False):
-            raise HTTPException(429, "Audit queue full")
-        db.execute(
-            "INSERT INTO runs VALUES(?,?,?,NULL,?)", (r, w, "running", time.time())
-        )
-        db.execute(
-            "UPDATE workspaces SET config=? WHERE id=?", (c.model_dump_json(), w)
-        )
-    pool.submit(job, w, r, user, c)
+            db.execute(
+                "UPDATE workspaces SET config=? WHERE id=?", (c.model_dump_json(), w)
+            )
+        future = pool.submit(job, w, r, user, c)
+    except BaseException:
+        if acquired:
+            slots.release()
+            with database() as db:
+                db.execute("UPDATE runs SET status='failed' WHERE id=?", (r,))
+        raise
+    future.add_done_callback(lambda _: slots.release())
     return {"id": r, "status": "running"}
 
 
 @app.get("/api/workspaces/{w}/runs/{r}")
-def result(w: str, r: str, format: str = "", user=Depends(owner)):
-    with database() as db:
-        get_space(db, w, user)
-        row = db.execute(
-            "SELECT status,report FROM runs WHERE workspace=? AND id=?", (w, r)
-        ).fetchone()
-        if not row:
+def result(
+    w: str, r: str, format: str = "", redact_examples: bool = True, user=Depends(owner)
+):
+    if DEMO:
+        report = demo_reports.get((w, r))
+        if not report:
             raise HTTPException(404, "Run unavailable")
-        if row["status"] != "complete":
-            return {"status": row["status"], "id": r}
-        report = json.loads(row["report"])
-        if format in ["pdf", "json"]:
-            return Response(
-                pdf(report) if format == "pdf" else row["report"],
-                media_type="application/" + format,
-                headers={
-                    "Content-Disposition": f'attachment; filename="audit-{r}.{format}"'
-                },
-            )
-        return dict(status="complete", **report)
+    else:
+        with database() as db:
+            get_space(db, w, user)
+            row = db.execute(
+                "SELECT status,report FROM runs WHERE workspace=? AND id=?", (w, r)
+            ).fetchone()
+            if not row:
+                raise HTTPException(404, "Run unavailable")
+            if row["status"] != "complete":
+                return {"status": row["status"], "id": r}
+            report = json.loads(row["report"])
+    if format in ["pdf", "json"]:
+        if redact_examples and not report.get("demo"):
+            report["data"].pop("errors", None)
+            report["examples_redacted"] = True
+        return Response(
+            (demo_pdfs[(w, r)] if DEMO else pdf(report))
+            if format == "pdf"
+            else json.dumps(report, allow_nan=False),
+            media_type="application/" + format,
+            headers={
+                "Content-Disposition": f'attachment; filename="audit-{r}.{format}"'
+            },
+        )
+    return dict(status="complete", **report)
 
 
 if (ROOT / "apps/web/dist").exists():

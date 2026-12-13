@@ -30,7 +30,41 @@ def from_rows(rows):
     return pd.DataFrame(data, columns=names)
 
 
-def parse(raw, ext):
+def bounded_workbook(stream, limit=24 * 1024**2):
+    # Never give the original archive to the XML reader. Repack as stored
+    # entries, with a shared byte budget and CRC verification on every read.
+    out = BytesIO()
+    with ZipFile(stream) as source, ZipFile(out, "w") as target:
+        entries = source.infolist()
+        check(
+            len(entries) <= 180
+            and len({i.filename.casefold() for i in entries}) == len(entries)
+        )
+        for item in entries:
+            name = item.filename.lower()
+            check(
+                not name.startswith("/")
+                and ".." not in name
+                and chr(92) not in name
+                and not name.endswith((".bin", ".xlsm"))
+                and "externallinks" not in name
+                and not item.flag_bits & 1
+                and item.compress_type in (0, 8)
+            )
+            check(item.file_size <= min(limit, max(1024, 150 * item.compress_size)))
+            with source.open(item) as reader, target.open(item.filename, "w") as writer:
+                total = 0
+                while block := reader.read(min(65536, limit + 1)):
+                    limit -= len(block)
+                    total += len(block)
+                    check(limit >= 0 and total <= item.file_size)
+                    writer.write(block)
+                check(total == item.file_size)
+    out.seek(0)
+    return out
+
+
+def parse(raw, ext, text_columns=()):
     check(0 < len(raw) <= MAX)
     stream = BytesIO(raw)
     if ext == "csv":
@@ -39,22 +73,7 @@ def parse(raw, ext):
         d = from_rows(csv.reader(StringIO(s, newline=""), strict=True))
         d = d.replace("", None)
     elif ext == "xlsx":
-        with ZipFile(stream) as z:
-            entries = z.infolist()
-            check(
-                len(entries) <= 180
-                and sum(i.file_size for i in entries) <= 24 * 1024**2
-            )
-            for i in entries:
-                name = i.filename.lower()
-                check(
-                    not name.startswith("/")
-                    and ".." not in name
-                    and "\\" not in name
-                    and not name.endswith((".bin", ".xlsm"))
-                    and "externallinks" not in name
-                    and i.file_size <= max(1024, 150 * i.compress_size)
-                )
+        stream = bounded_workbook(stream)
         wb = openpyxl.load_workbook(
             stream, read_only=True, data_only=False, keep_links=False
         )
@@ -66,8 +85,10 @@ def parse(raw, ext):
                 check(all(cell.data_type not in ("f", "e") for cell in row))
                 yield [cell.value for cell in row]
 
-        d = from_rows(rows())
-        wb.close()
+        try:
+            d = from_rows(rows())
+        finally:
+            wb.close()
     elif ext == "parquet":
         pf = pq.ParquetFile(
             stream,
@@ -118,7 +139,8 @@ def parse(raw, ext):
             check(all(len(v) <= 256 and v.isprintable() for v in s.dropna()))
             v = pd.to_numeric(s, errors="coerce")
             if (
-                s.count()
+                k not in text_columns
+                and s.count()
                 and v.count() == s.count()
                 and not s.dropna().str.match(r"^0\d").any()
             ):

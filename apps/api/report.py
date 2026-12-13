@@ -5,20 +5,20 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.pagesizes import A4
 
 
+from pathlib import Path
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+
+font = TTFont("Studio", str(Path(__file__).parent / "fonts" / "DejaVuSans.ttf"))
+pdfmetrics.registerFont(font)
+
+
 def printable(text):
-    mapping = str.maketrans(
-        {
-            "·": "/",
-            "−": "-",
-            "≤": "<=",
-            "≥": ">=",
-            "ρ": "rho",
-            "²": "^2",
-            "×": "x",
-            "–": "-",
-        }
+    # Unsupported glyphs remain recoverable instead of becoming blank squares.
+    return "".join(
+        ch if ord(ch) in font.face.charToGlyph else ch.encode("unicode_escape").decode()
+        for ch in str(text)
     )
-    return str(text).translate(mapping).encode("ascii", "backslashreplace").decode()
 
 
 def pdf(report):
@@ -28,7 +28,7 @@ def pdf(report):
     canvas.setFillColorRGB(0.09, 0.14, 0.25)
     canvas.rect(0, 637, 596, 205, fill=1, stroke=0)
     canvas.setFillColorRGB(0.66, 0.75, 1)
-    canvas.setFont("Helvetica-Bold", 11)
+    canvas.setFont("Studio", 11)
     canvas.drawString(
         36,
         793,
@@ -36,11 +36,11 @@ def pdf(report):
         + ("SYNTHETIC EXAMPLE" if report["demo"] else "PRIVATE DATASET"),
     )
     canvas.setFillColorRGB(1, 1, 1)
-    canvas.setFont("Helvetica-Bold", 26)
+    canvas.setFont("Studio", 26)
     canvas.drawString(36, 738, "Audit findings")
-    canvas.setFont("Helvetica", 13)
+    canvas.setFont("Studio", 13)
     canvas.drawString(36, 707, printable(report["workspace"])[:55])
-    canvas.setFont("Helvetica", 10)
+    canvas.setFont("Studio", 10)
     canvas.drawString(
         36,
         677,
@@ -56,7 +56,7 @@ def pdf(report):
     for i, (name, status) in enumerate(
         [
             ("Issues", "issue detected"),
-            ("Passed", "no issue detected"),
+            ("No issue detected", "no issue detected"),
             ("Inconclusive", "inconclusive"),
             ("Not tested", "not tested"),
         ]
@@ -65,28 +65,28 @@ def pdf(report):
         canvas.setFillColorRGB(0.95, 0.96, 0.99)
         canvas.roundRect(x, 530, 121, 75, 9, fill=1, stroke=0)
         canvas.setFillColorRGB(0.15, 0.21, 0.35)
-        canvas.setFont("Helvetica", 10)
+        canvas.setFont("Studio", 10)
         canvas.drawString(x + 12, 581, name)
-        canvas.setFont("Helvetica-Bold", 20)
+        canvas.setFont("Studio", 20)
         canvas.drawString(
             x + 12, 548, str(sum(f["status"] == status for f in findings))
         )
-    canvas.setFont("Helvetica-Bold", 15)
+    canvas.setFont("Studio", 15)
     canvas.drawString(
         36,
         490,
         "Investigations" if issues else "No issues flagged by the selected checks",
     )
     for i, f in enumerate(issues[:8]):
-        canvas.setFont("Helvetica-Bold", 10)
+        canvas.setFont("Studio", 10)
         canvas.drawString(
             36,
             461 - 44 * i,
             printable(f["id"] + "   /   " + f["title"])[:76],
         )
-        canvas.setFont("Helvetica", 10)
-        canvas.drawString(36, 446 - 44 * i, f["next_step"][:92])
-    canvas.setFont("Helvetica", 10)
+        canvas.setFont("Studio", 10)
+        canvas.drawString(36, 446 - 44 * i, printable(f["next_step"])[:80])
+    canvas.setFont("Studio", 10)
     canvas.drawString(
         36,
         85,
@@ -95,7 +95,7 @@ def pdf(report):
     canvas.drawString(
         36,
         68,
-        "These screens support investigation. A passing check provides no guarantee or certification.",
+        "These screens support investigation. Results provide no guarantee or certification.",
     )
     canvas.showPage()
     y = 0
@@ -103,16 +103,16 @@ def pdf(report):
     def line(text, bold=False):
         nonlocal y
         safe = printable(text)
-        for part in textwrap.wrap(safe, 62 if bold else 96):
+        for part in textwrap.wrap(safe, 51 if bold else 78):
             if y < 60:
                 if y:
                     canvas.showPage()
                 canvas.setFillColorRGB(0.12, 0.18, 0.33)
                 canvas.rect(0, 779, 596, 63, fill=1, stroke=0)
                 canvas.setFillColorRGB(1, 1, 1)
-                canvas.setFont("Helvetica-Bold", 14)
+                canvas.setFont("Studio", 14)
                 canvas.drawString(36, 805, "ML Audit Studio   /   Evidence report")
-                canvas.setFont("Helvetica", 10)
+                canvas.setFont("Studio", 10)
                 canvas.drawRightString(
                     554,
                     805,
@@ -124,7 +124,7 @@ def pdf(report):
             canvas.setFillColorRGB(
                 0.14, 0.26, 0.68
             ) if bold else canvas.setFillColorRGB(0.13, 0.18, 0.26)
-            canvas.setFont("Helvetica-Bold" if bold else "Courier", 11 if bold else 9)
+            canvas.setFont("Studio", 11 if bold else 9)
             canvas.drawString(36, y, part)
             y -= 16 if bold else 12
 
@@ -170,6 +170,6 @@ def pdf(report):
                     else json.dumps(f[k], ensure_ascii=False, sort_keys=True)
                 )
             )
-    line("Use the matching JSON report for arrays, row examples and chart data.", True)
+    line("See JSON for chart data. Private exports omit row examples by default.", True)
     canvas.save()
     return buf.getvalue()
