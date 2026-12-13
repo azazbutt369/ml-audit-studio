@@ -4,13 +4,17 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     environment:
-      DEMO_ONLY: ${DEMO_ONLY:-0}
+      DEMO_ONLY: ${DEMO_ONLY:-1}
       AUDIT_TTL: ${AUDIT_TTL:-86400}
+      STUDIO_ACCESS_TOKEN: ${STUDIO_ACCESS_TOKEN:-}
+      PROTECTED_STORAGE: ${PROTECTED_STORAGE:-0}
     ports:
       - "127.0.0.1:8111:8111"
     volumes:
       - data:/state
     mem_limit: 3g
+    cpus: 2.0
+    cap_drop: ["ALL"]
     pids_limit: 256
     security_opt: ["no-new-privileges:true"]
     healthcheck:
@@ -29,10 +33,14 @@ services:
       AUDIT_API: http://studio:8111
       MCP_PUBLIC_HOST: ${MCP_PUBLIC_HOST:-localhost}
       MCP_FILE_HOSTS: ${MCP_FILE_HOSTS:-}
-      MCP_WORKSPACE_KEY: ${MCP_WORKSPACE_KEY:-}
+      MCP_TOKENS: ${MCP_TOKENS:-}
+      DEMO_ONLY: ${DEMO_ONLY:-1}
+      STUDIO_ACCESS_TOKEN: ${STUDIO_ACCESS_TOKEN:-}
     ports:
       - "127.0.0.1:8112:8112"
     mem_limit: 1g
+    cpus: 2.0
+    cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
 volumes:
   data:
