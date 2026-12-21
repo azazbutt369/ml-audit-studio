@@ -84,9 +84,9 @@ export const when = (s: string | number) =>
   });
 let key = sessionStorage.getItem("audit-key");
 if (!key) {
-  key =
-    crypto.randomUUID().replaceAll("-", "") +
-    crypto.randomUUID().replaceAll("-", "");
+  key = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
   sessionStorage.setItem("audit-key", key);
 }
 export async function api(
@@ -96,8 +96,18 @@ export async function api(
 ) {
   const response = await fetch("/api/workspaces" + path, {
     ...options,
-    headers: { "X-Workspace-Key": key!, ...options.headers },
+    headers: {
+      "X-Workspace-Key": key!,
+      ...(sessionStorage.getItem("studio-access")
+        ? { Authorization: "Bearer " + sessionStorage.getItem("studio-access") }
+        : {}),
+      ...options.headers,
+    },
   });
+  if (response.status === 401) {
+    sessionStorage.removeItem("studio-access");
+    window.dispatchEvent(new Event("studio-locked"));
+  }
   if (!response.ok)
     throw Error(
       (await response.json().catch(() => ({}))).detail || "Request failed",

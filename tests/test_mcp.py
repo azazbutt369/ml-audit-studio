@@ -10,7 +10,11 @@ def test_wire(live):
 
 async def wire():
     async with (
-        httpx.AsyncClient(trust_env=False, timeout=60) as http,
+        httpx.AsyncClient(
+            headers={"Authorization": "Bearer " + "local" * 9},
+            trust_env=False,
+            timeout=60,
+        ) as http,
         streamable_http_client("http://127.0.0.1:8112/mcp", http_client=http) as (
             receive,
             send,

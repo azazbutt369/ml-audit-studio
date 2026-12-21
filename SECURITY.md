@@ -1,13 +1,7 @@
-# Security and data handling
+# Security and handling
 
-Treat all uploaded data, generated reports and credentials as private. This package is designed for trusted local use and isolated demonstrations.
+Use only the read-only synthetic profile for demonstrations. The authenticated private profile is limited to authorized inputs on a dedicated host. Follow [deployment requirements](docs/DEPLOYMENT.md) before any customer data is processed. Keep loopback services private. No external AI inference, arbitrary model deserialization or filesystem path inputs are supported.
 
-- The browser generates a capability in session storage. SQLite stores a digest, original input bytes encoded as base64 and report JSON. Base64 provides no encryption. Use an encrypted private volume. Losing the tab key may make the data inaccessible until expiry.
-- Browser and MCP owners are separate. Each MCP instance represents one principal. The default connector key changes on restart. An operator can set a random MCP_WORKSPACE_KEY for continuity.
-- Uploads are parsed from byte streams. File names never determine storage paths. Controls include header, type, shape, cell, row, formula, archive-entry, compression-ratio, Parquet metadata and expansion limits. Archive contents are never extracted to caller-controlled paths. Model pickle, joblib and arbitrary Python execution are unsupported.
-- Workers receive a reduced environment and bounded resources. A subprocess shares the service user and filesystem. Before accepting hostile inputs, add OS-level isolation, network egress controls, separate filesystems, external request throttling, and abuse monitoring. No claim of formal penetration testing is made.
-- JSON can include group names, category values, class labels, row positions, residuals and predictions. Review before sharing. PDF summaries also contain potentially sensitive evidence. Deletion removes application records. Backups, downloaded exports, temporary operating-system files and an in-flight worker may persist separately.
-- Set DEMO_ONLY=1 on a fresh database for synthetic-only intake. Disable attachment downloads by leaving MCP_FILE_HOSTS empty. Never log raw workspace keys or signed URLs. Use a trusted proxy only after review.
+Use separate local service and connector secrets. Restrict .env, temporary storage, exports, SQLite and backups. Verify disk encryption and OS access controls independently. Base64 provides no encryption. Avoid sensitive group labels and row examples in shared reports. Audit results can contain identifying information. Never post a credential, database or client sample in an issue.
 
-Report vulnerabilities privately to the repository maintainer using a minimal synthetic reproduction. Do not attach private client data.
-
+Report concerns privately to the maintainer with a minimal synthetic reproduction. For suspected exposure stop service access, isolate the host, revoke credentials, preserve approved evidence and follow the applicable incident process. The project has no multi-tenant security certification.

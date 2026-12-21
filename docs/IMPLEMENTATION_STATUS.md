@@ -1,3 +1,5 @@
+> Historical build record. See the [remediation and readiness decision](PRODUCTION_READINESS_REPORT.md) for the current state.
+
 # Implementation plan
 Initial inspection found an empty scratch directory with Python 3.12, Node 24, Chromium, MCP and the main scientific libraries. Docker CLI absent.
 1. Implement independent deterministic checks, explicit evidence states, configuration, synthetic fixtures and reports.

@@ -12,7 +12,7 @@ COPY requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock && useradd -m -u 10001 studio
 COPY packages/ packages/
 COPY apps/chatgpt/ apps/chatgpt/
-COPY apps/__init__.py apps/
+COPY apps/__init__.py apps/access.py apps/
 COPY --from=widget /widget/dist apps/chatgpt/dist
 USER studio
 EXPOSE 8112

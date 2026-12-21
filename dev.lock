@@ -255,3 +255,7 @@ uvicorn==0.56.0
     #   -c requirements.lock
     #   -r requirements.in
     #   mcp
+
+# Platform-only dependencies resolved for CPython 3.12 on Windows x64
+colorama==0.4.6 ; sys_platform == "win32"
+pywin32==312 ; sys_platform == "win32"

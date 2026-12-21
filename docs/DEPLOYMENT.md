@@ -1,31 +1,48 @@
-# Deployment
+# Deployment profiles
 
-## Developer and single-user use
+## Local synthetic demonstration (default)
 
-The README uses Python 3.12 and Node 24. The entry point loads .env and sets PYTHONPATH for both services. The API serves the built UI at / and binds loopback. For hot updates start the built API and use `npm --prefix apps/web run dev`. Vite proxies /api to port 8111.
+Use Python 3.12 and Node 24 with npm. Follow the README to build once. Start one API process using `python studio.py web` and optionally a second terminal with `python studio.py mcp`. The launchers bind 127.0.0.1 on ports 8111 and 8112. Leave DEMO_ONLY unset or set it to 1 in both services.
 
-Install only requirements.lock on a Python runtime host after the two Node builds. Keep apps/web/dist, apps/chatgpt/dist, apps/api, apps/chatgpt, packages and sample_data together. The connector needs the API at AUDIT_API. Keep both ports private. Use a single Uvicorn process per SQLite file. Each startup marks interrupted jobs failed.
+The API materializes seven fixed synthetic workspaces and reports in memory at startup, including PDFs. It never opens the private database. Reads have no per-visitor quota cost. Public writes, configuration changes and deletion are rejected before request body parsing. The public MCP server exposes seven read-only tools. create_audit opens an example and run_audit retrieves the existing result. Jobs cannot be created by anonymous visitors. Restarting regenerates synthetic reports, timestamps and run IDs.
+
+## Private professional setup
+
+This profile is for one trusted operator on a dedicated workstation. Follow these steps before importing any authorized data.
+
+1. Prepare an encrypted, account-restricted volume for the database, temporary files, downloads, backups and snapshots. On POSIX use a dedicated owner-only directory (0700), owned by the service account. On Windows verify BitLocker or equivalent and restrictive NTFS ACLs, including inherited permissions. Do not use a shared or synced folder. Check crash dumps, swap and OS temporary storage separately. The storage declaration below is an operator attestation. The app cannot establish that the disk is encrypted.
+2. Copy .env.example to .env locally with owner-only permissions. Set DEMO_ONLY=0, AUDIT_DB to an absolute path ending with studio.sqlite on the protected volume, and PROTECTED_STORAGE=1 only after verification. Set AUDIT_TTL between 1 and 604800 seconds. Default 86400. Leave MCP_FILE_HOSTS empty for local web uploads.
+3. Run `python -c "import secrets; print(secrets.token_urlsafe(40))"` locally for each secret. Assign an independent STUDIO_ACCESS_TOKEN, then a separate comma-separated list of individually issued MCP_TOKENS only if starting private MCP. Never use an OpenAI key here. Keep values outside version control, chat, logs, URLs and the client build. Both services need matching profile and API token. The MCP process must be trusted.
+4. Start the web service, open [Studio](http://127.0.0.1:8111), unlock with the local Studio token, then upload via Datasets. Use Datasets to delete workspaces before closing the tab. Session storage contains bearer and workspace credentials. Closing the tab can lose workspace access. Avoid shared browser profiles.
+5. Private MCP clients must send their own Authorization Bearer token. Each token derives a distinct workspace capability using HMAC-SHA256 keyed by the service credential. Rotation changes access. Delete data before rotating and restart both services. The service credential grants access to the private web boundary. Do not issue it to remote users. These controls do not implement managed identities or tenant provisioning.
+
+Use a single Uvicorn process per database. SQLite uses WAL, ten-second connection timeout, foreign keys and secure_delete. Raw files use Base64 encoding and remain plaintext at the application level. Expired records are immediately inaccessible by creation time, with cleanup at startup and every five minutes. Cleanup retries after transient SQLite failures and requests WAL truncation. Deleting a workspace cascades to runs. Active processes, WAL, freed filesystem blocks, backups and exports may retain data independently. Secure erasure requires storage lifecycle controls.
+
+## Boundaries and operational limits
+
+- Each private browser tab or connector identity can create 12 workspaces and 20 runs per workspace. A private installation caps storage at 60 workspaces. Set filesystem quotas too. Uploaded files are limited to 4 MiB each, 20,000 rows, 60 columns and 48 MiB per parsed frame. CSV, flat Parquet and first-sheet XLSX only. Never upload untrusted serialized models.
+- POST requires Content-Length and rejects transfer encoding. Multipart limit 13 MiB, configuration and MCP requests 256 KiB. XLSX expansion has a cumulative 24 MiB budget. Each validated stream is copied to a new uncompressed in-memory archive before parsing.
+- Two parser slots and six outstanding jobs with two audit threads. A worker has 50 seconds wall time, 35 CPU seconds, 3 GiB Linux address space or Windows process memory, and 10 MB stdout. These limits measure different resources. Windows setup uses a Job Object and fails closed if unavailable. Other worker OSes require Linux containers. The process still shares filesystem, network and OS identity. Only process authorized inputs in private mode.
+- The public API limits workspaces and reports to 180 requests per peer per minute and 1,800 overall. MCP limits HTTP requests to 120 per peer and 1,200 overall. Fixed windows are process-local. A gateway may appear as a single peer. The application does not trust forwarded IP headers. Use independent per-client limits at the ingress. Rate limits are no substitute for volumetric abuse protection.
+- Use 401 to diagnose missing credentials, 404 for an inaccessible or expired workspace, 413 for request size, 422 for input or assignment errors and 429 for capacity. Restarting marks interrupted jobs failed. Preserve original inputs and configuration to rerun.
+- Downloads default to excluding individual error examples. The active private UI still displays them. Authorized JSON export with redact_examples=false includes them. Group names, evidence, labels and metadata can identify subjects even when the examples are removed.
+
+## Public demonstration deployment gate
+
+Use a disposable deployment containing only synthetic fixtures, no secrets or private volumes, DEMO_ONLY=1 and no configured file hosts. Serve over HTTPS behind a trusted, rate-limiting gateway with body, timeout, connection and bandwidth limits. Reject unexpected Host values and enforce process CPU, memory, disk, egress and concurrency limits. Restrict origins and set HSTS at the TLS edge. Publish only the web surface needed. Keep private MCP off the internet. The synthetic tunnel launcher is a separate read-only demonstration path.
+
+Recheck through the actual ingress that public reads work, writes and imports are blocked, separate visitors get identical fixed reports, TLS and headers are correct, errors are safe, quotas remain effective and stress does not impact any private host. No public deployment was made during remediation. Managed identity, OAuth integration, tenant isolation, encryption verification, operational monitoring and independent security review remain separate work.
 
 ## Compose
 
+Run from the repository root on a Docker-capable host.
+
 ```bash
 docker compose config --quiet
-docker compose up --build
+docker compose build
+docker compose up -d --wait
 docker compose logs studio mcp
 docker compose down
 ```
 
-The API image includes the web build. The connector image includes the UI bundle. Both run under an unprivileged account. The named volume persists SQLite. Removing the volume permanently deletes remaining workspaces. Defaults map both ports to loopback. Container builds require access to npm, PyPI and base image registries. The local validation environment lacked Docker. The CI workflow includes a Compose build check.
-
-## Demo boundary
-
-Use a fresh database, DEMO_ONLY=1 and empty MCP_FILE_HOSTS. Serve the web app over HTTPS behind a rate-limited gateway with body limits. Restrict access to MCP separately. Provision explicit resource and disk quotas. Changing DEMO_ONLY does not purge older data. A new visitor creates a demonstration workspace, so a public deployment needs capacity planning beyond the default 60-workspace ceiling. Clear expired data and avoid caching API traffic.
-
-## Limits and recovery
-
-- The application accepts 13 MiB multipart requests and 256 KiB audit configuration requests with a Content-Length header. File limits are checked separately.
-- Each owner can create 12 workspaces, each workspace 20 runs. User deletion revokes access and cascades to reports. Expiry defaults to 86,400 seconds from workspace creation. A sweep runs every five minutes and on startup.
-- Linux subprocesses receive 35 CPU seconds, a 3 GiB address-space cap and a 50-second wall timeout. Other operating systems retain the timeout and input limits. Completed reports record worker wall time and Linux peak resident KiB.
-- For 422 errors check types, column names, file sizes and repeated assignments. For 429 wait for capacity or remove old workspaces. For failed jobs try smaller inputs and inspect deployment resource limits. No partial results are presented as complete.
-- A private multi-user rollout needs identity-aware authorization, database and worker isolation, encryption, operational logging with redaction, dependency patching, data-processing agreements and a privacy review.
-
+Default Compose uses loopback host mappings, an internal service URL, non-root accounts, dropped capabilities and resource limits. Studio uses /state/studio.sqlite. For a private container deployment provision an encrypted dedicated /state mount owned by UID 10001 with 0700 permissions before acknowledging storage protection. Never reuse a private volume or secrets in a public deployment. Standard Compose volume persistence is insufficient evidence of encryption. Run the UI and MCP checks again inside the deployment boundary. See [execution evidence](evidence/compose.log).

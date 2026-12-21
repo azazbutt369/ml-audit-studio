@@ -27,7 +27,15 @@ else:
     if not (root / "apps" / target / "dist").exists():
         raise SystemExit("Run python studio.py build first.")
     args = (
-        ["uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", "8111"]
+        [
+            "uvicorn",
+            "apps.api.main:app",
+            "--no-proxy-headers",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "8111",
+        ]
         if cmd == "web"
         else ["apps.chatgpt.server"]
     )

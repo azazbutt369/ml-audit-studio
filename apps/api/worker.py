@@ -15,7 +15,15 @@ def execute(payload):
     hashes = {}
     for role, (ext, encoded) in payload["files"].items():
         raw = base64.b64decode(encoded, validate=True)
-        frames[role] = parse(raw, ext)
+        frames[role] = parse(
+            raw,
+            ext,
+            {
+                k
+                for k, v in payload.get("config", {}).get("rules", {}).items()
+                if v.get("kind") == "text"
+            },
+        )
         hashes[role] = hashlib.sha256(raw).hexdigest()
     if "config" not in payload:
         return {
@@ -38,10 +46,7 @@ def execute(payload):
 
 
 if __name__ == "__main__":
-    if sys.platform.startswith("linux"):
-        import resource
+    from .limits import enforce
 
-        resource.setrlimit(resource.RLIMIT_CPU, (35, 36))
-        resource.setrlimit(resource.RLIMIT_AS, (3072 * 1024**2,) * 2)
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    enforce()
     print(json.dumps(execute(json.load(sys.stdin)), allow_nan=False))

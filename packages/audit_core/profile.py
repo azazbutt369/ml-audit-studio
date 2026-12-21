@@ -1,6 +1,8 @@
 import pandas as pd
 import numpy as np
-from sklearn.metrics import normalized_mutual_info_score
+from sklearn.metrics import roc_auc_score, balanced_accuracy_score
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from .base import histogram, labels, numeric, UNCLEAR
 
 
@@ -27,11 +29,9 @@ def profile(a):
                 if rule.maximum is not None:
                     invalid |= v > rule.maximum
             elif rule.kind == "datetime":
-                invalid |= pd.to_datetime(z, errors="coerce", utc=True).isna()
-            elif not pd.api.types.is_object_dtype(
-                s
-            ) and not pd.api.types.is_string_dtype(s):
-                invalid[:] = True
+                invalid |= pd.to_datetime(
+                    z, format="ISO8601", errors="coerce", utc=True
+                ).isna()
             bad = int(invalid.sum())
         num = pd.api.types.is_numeric_dtype(s)
         if num:
@@ -146,7 +146,7 @@ def profile(a):
             "Schema violations",
             {r["column"]: r["invalid"] for r in table if r["invalid"]},
             "Any observed value outside configured type, range or allowed set",
-            "Apply declared rules to non-null values.",
+            "Validate text as canonical labels, numbers by conversion, dates as ISO 8601. Nulls excluded.",
             "Nulls are checked separately.",
             "Correct upstream validation.",
         )
@@ -162,7 +162,12 @@ def profile(a):
         if near:
             for k in x:
                 if pd.api.types.is_numeric_dtype(x[k]):
-                    x[k] = x[k].round(2)
+                    v = x[k].astype(float)
+                    spread = v.quantile(0.75) - v.quantile(0.25)
+                    if spread > 0:
+                        x[k] = ((v - v.median()) / spread).round(
+                            5 if len(x.columns) == 1 else 3
+                        )
                 else:
                     x[k] = x[k].astype("string").str.strip().str.casefold()
         count = int(x.duplicated().sum()) - (int(d.duplicated().sum()) if near else 0)
@@ -173,10 +178,10 @@ def profile(a):
             count > 0,
             {"extra_rows": count},
             "Any additional row",
-            "Round numbers to 2 decimals, trim and case-fold text, exclude exact repeats."
+            "Median-centered IQR grid (0.001 IQR, 0.00001 for one field, exact at zero IQR). Trim and case-fold text. Subtract exact repeats."
             if near
             else "Exact row equality after parsing, excluding first occurrence.",
-            "Repeats may be legitimate.",
+            "Repeats may be legitimate. Grid boundaries can split close values.",
             "Verify record identifiers and acquisition times.",
         )
     if c.task == "classification" and c.target and d[c.target].count():
@@ -202,6 +207,57 @@ def profile(a):
         )
 
 
+def association(x, y, c):
+    """No arbitrary ordering for nominal targets or singleton category memorization."""
+    out = {}
+    continuous = pd.api.types.is_numeric_dtype(x)
+    if c.task == "regression":
+        v = numeric(y)
+        if continuous and not v.isna().any() and v.nunique() > 1:
+            for name in ("pearson", "spearman"):
+                out[name] = abs(x.astype(float).corr(v.astype(float), method=name))
+        return out
+    y = labels(y)
+    counts = y.value_counts()
+    if not 2 <= len(counts) <= 30:
+        return out
+    if continuous and counts.min() >= 5:
+        if len(counts) == 2:
+            auc = roc_auc_score(y == counts.index[0], x)
+            out["direction_free_auc"] = max(auc, 1 - auc)
+        else:
+            ranges = x.groupby(y).agg(["min", "max"]).sort_values("min")
+            if np.all(ranges["min"].values[1:] > ranges["max"].values[:-1]):
+                out["disjoint_class_ranges"] = 1.0
+            else:
+                cv = StratifiedKFold(5, shuffle=True, random_state=c.seed)
+                pred = cross_val_predict(
+                    DecisionTreeClassifier(
+                        max_leaf_nodes=2 * len(counts),
+                        min_samples_leaf=3,
+                        random_state=c.seed,
+                    ),
+                    x.to_numpy()[:, None],
+                    y,
+                    cv=cv,
+                )
+                out["cv_balanced_accuracy"] = balanced_accuracy_score(y, pred)
+    if x.nunique() <= len(x) // 2:
+        # The true label must still be the unique mode after removing this observation.
+        codes = pd.factorize(x)[0]
+        targets = pd.factorize(y)[0]
+        table = np.zeros((codes.max() + 1, len(counts)), dtype=int)
+        np.add.at(table, (codes, targets), 1)
+        own = table[codes, targets]
+        maxima = table.max(axis=1)[codes]
+        runner = np.partition(table, -2, axis=1)[:, -2][codes]
+        correct = (own == maxima) & (own - 1 > runner)
+        out["loo_balanced_accuracy"] = float(
+            pd.Series(correct).groupby(targets).mean().mean()
+        )
+    return out
+
+
 def leakage(a):
     c, d, t = a.c, a.d, a.train
     for key, title, cols in [
@@ -217,38 +273,50 @@ def leakage(a):
                 "Supply training data and matching " + key + " columns.",
             )
             continue
-        x, y = d[cols].dropna(), t[cols].dropna()
+        x, y = d[cols], t[cols]
+        evidence = {
+            "evaluation_null_rows": int(x.isna().any(axis=1).sum()),
+            "training_null_rows": int(y.isna().any(axis=1).sum()),
+        }
         if key == "time":
-            x, y = [
-                pd.to_datetime(v[c.time], utc=True, errors="coerce").dropna()
-                for v in [x, y]
-            ]
-        if not len(x) or not len(y):
-            a.skip(
-                "Leakage",
-                "L." + key,
-                title,
-                "Supply complete comparable values.",
-                True,
-                0,
-            )
-            continue
-        if key == "time":
-            hits = (x <= y.max()).sum()
+
+            def dates(frame, role, evidence=evidence):
+                raw = frame[c.time]
+                parsed = pd.to_datetime(
+                    raw, format="ISO8601", utc=True, errors="coerce"
+                )
+                evidence[role + "_parse_failures"] = int(
+                    (raw.notna() & parsed.isna()).sum()
+                )
+                return parsed.dropna()
+
+            x, y = dates(x, "evaluation"), dates(y, "training")
+            hits = int((x <= y.max()).sum())
+            method = "ISO 8601, naive values assumed UTC. Evaluation time ≤ latest training time."
+        elif key == "groups":
+            x, y = [labels(frame[c.entity].dropna()).str.strip() for frame in (x, y)]
+            x, y = x[x != ""], y[y != ""]
+            hits = int(x.isin(y).sum())
+            method = "Trimmed entity labels, integer-valued numbers as decimal integers. Leading zeros in text preserved."
         else:
-            hits = pd.MultiIndex.from_frame(x).isin(pd.MultiIndex.from_frame(y)).sum()
+            # Factorize jointly. Code -1 is reserved for missingness, never a data token.
+            codes = pd.concat([x, y], ignore_index=True).apply(
+                lambda col: pd.factorize(labels(col).where(col.notna()))[0]
+            )
+            index = pd.MultiIndex.from_frame(codes)
+            hits = int(index[: len(x)].isin(index[len(x) :]).sum())
+            method = "Feature tuple membership with matched null positions and canonical numeric labels. Count each evaluation row once."
+        incomplete = len(x) != len(d) or len(y) != len(t) or not len(x) or not len(y)
         a.add(
             "Leakage",
             "L." + key,
             title,
-            hits > 0,
-            {"evaluation_matches": hits, "training_rows": len(y)},
-            "Any match",
-            "Evaluation time ≤ latest training time (UTC)."
-            if key == "time"
-            else "Exact membership of complete keys.",
-            "Overlap may be expected. Check intended deployment unit.",
-            "Rebuild a disjoint split if appropriate.",
+            True if hits else UNCLEAR if incomplete else False,
+            {"evaluation_matches": hits, "training_rows": len(y), **evidence},
+            "Any match. Incomplete identifiers or dates preclude a negative result.",
+            method,
+            "Shared values, especially all-null tuples, can occur by chance. Matches warrant review.",
+            "Check timing, missing values and intended split unit.",
             len(x),
         )
     for k in a.features if c.target else []:
@@ -264,39 +332,28 @@ def leakage(a):
                 len(z),
             )
             continue
-        if (
-            pd.api.types.is_numeric_dtype(x)
-            and pd.api.types.is_numeric_dtype(y)
-            and (c.task == "regression" or y.nunique() == 2)
-        ):
-            score = abs(x.corr(y))
-            method = "Absolute Pearson correlation"
-        elif (
-            c.task == "classification"
-            and x.nunique() <= len(x) / 4
-            and y.nunique() <= 30
-        ):
-            score = normalized_mutual_info_score(labels(x), labels(y))
-            method = "Normalized mutual information"
-        else:
+        evidence = association(x, y, c)
+        score = max(evidence.values(), default=None)
+        if score is None:
             a.skip(
                 "Leakage",
                 "L.signal." + k,
                 k + " · target association",
-                "Check high-cardinality or mixed fields with domain review.",
+                "Need repeated categories or numeric input and adequate target support.",
                 True,
                 len(z),
             )
             continue
+        method = "Maximum of applicable univariate screens. Absolute correlations, direction-free binary AUC, exact class separation or stratified out-of-fold balanced accuracy, and leave-one-out categorical balanced accuracy."
         a.add(
             "Leakage",
             "L.signal." + k,
             k + " · target association",
             score >= c.association if np.isfinite(score) else UNCLEAR,
-            {"association": score},
+            {"association": score, **evidence},
             f"≥ {c.association}",
             method + " on complete pairs.",
-            "Association cannot establish leakage or timing.",
+            "Association cannot establish leakage or timing. Exploratory across features. Legitimate predictors may trigger and rare levels may be missed.",
             "Verify when this field became available.",
             len(z),
         )

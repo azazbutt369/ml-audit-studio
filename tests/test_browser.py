@@ -23,6 +23,8 @@ def page(live):
 
 def test_web(page, live):
     page.goto(live)
+    page.get_by_label("Access token").fill("test" * 12)
+    page.get_by_text("Unlock studio").click()
     page.get_by_text("Rows audited").wait_for()
     assert page.get_by_text("2,400", exact=True).is_visible()
     page.get_by_label("Chart feature").select_option("age")
@@ -67,7 +69,9 @@ def test_web(page, live):
     with page.expect_download() as download:
         page.get_by_text("JSON", exact=True).click()
     assert (
-        json.loads(download.value.path().read_text())["data"]["metrics"]["accuracy"]
+        json.loads(download.value.path().read_text(encoding="utf-8"))["data"][
+            "metrics"
+        ]["accuracy"]
         == 0.75
     )
 
@@ -82,7 +86,10 @@ def test_widget_host(page):
                 "method": "tools/call",
                 "params": {"name": name, "arguments": args},
             },
-            headers={"Accept": "application/json, text/event-stream"},
+            headers={
+                "Authorization": "Bearer " + "local" * 9,
+                "Accept": "application/json, text/event-stream",
+            },
             trust_env=False,
             timeout=50,
         )
@@ -99,7 +106,8 @@ def test_widget_host(page):
     })
     </script>""")
     page.locator("iframe").evaluate(
-        "(el,src)=>el.srcdoc=src", Path("apps/chatgpt/dist/widget.html").read_text()
+        "(el,src)=>el.srcdoc=src",
+        Path("apps/chatgpt/dist/widget.html").read_text(encoding="utf-8"),
     )
     f = page.frame_locator("iframe")
     f.locator("#demo").select_option("credit")
@@ -107,3 +115,18 @@ def test_widget_host(page):
     f.get_by_text("Run audit").click()
     f.get_by_text("Missing values", exact=False).first.click()
     expect(f.locator("#evidence")).to_contain_text("utilization", timeout=10000)
+
+
+def test_residual_view(page, live):
+    page.goto(live)
+    page.get_by_label("Access token").fill("test" * 12)
+    page.get_by_text("Unlock studio").click()
+    page.get_by_text("Rows audited").wait_for()
+    page.locator("nav").get_by_text("Datasets").click()
+    page.get_by_text("Delivery cost", exact=True).locator("../..").get_by_role(
+        "button", name="Open"
+    ).click()
+    page.get_by_text("Rows audited").wait_for()
+    page.locator("nav").get_by_text("Error analysis").click()
+    expect(page.get_by_text("Residual distribution", exact=False)).to_be_visible()
+    expect(page.get_by_role("columnheader", name="Interval")).to_be_visible()

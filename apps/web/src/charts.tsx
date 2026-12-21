@@ -91,7 +91,7 @@ export function Summary({
           {[3, 0, 1, 2].map((i) => (
             <button key={i} onClick={() => onFilter(states[i])}>
               <i style={{ background: colors[i] }} />
-              {["Issues", "Inconclusive", "Not tested", "Passed"][i]}
+              {["Issues", "Inconclusive", "Not tested", "No issue detected"][i]}
               <b>{r.findings.filter((f) => f.status === states[i]).length}</b>
             </button>
           ))}

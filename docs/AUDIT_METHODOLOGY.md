@@ -1,3 +1,5 @@
+> Historical engine 1.0.0 methodology. For current runs use [the corrected methodology](CORRECTED_AUDIT_METHODOLOGY.md).
+
 # Audit methodology
 
 ## Interpretation

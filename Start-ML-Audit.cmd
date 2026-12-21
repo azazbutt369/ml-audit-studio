@@ -17,13 +17,11 @@ if not exist ".venv\Scripts\python.exe" (
   )
   if errorlevel 1 goto fail
 )
+".venv\Scripts\python.exe" -c "import sys; sys.exit(sys.version_info[:2] != (3,12))"
+if errorlevel 1 goto fail
 ".venv\Scripts\python.exe" -m pip install -r requirements.lock
 if errorlevel 1 goto fail
-if defined CONTROL_PLANE_TUNNEL_ID (
-  ".venv\Scripts\python.exe" secure_tunnel.py --tunnel-id "%CONTROL_PLANE_TUNNEL_ID%"
-) else (
-  ".venv\Scripts\python.exe" secure_tunnel.py
-)
+".venv\Scripts\python.exe" secure_tunnel.py
 if errorlevel 1 goto fail
 exit /b 0
 :fail
