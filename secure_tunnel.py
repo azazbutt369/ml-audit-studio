@@ -69,7 +69,13 @@ def release():
 def ensure_free():
     for port in (8111, 8112):
         with socket.socket() as s:
-            s.bind(("127.0.0.1", port))
+            # Match the servers: a just-closed loopback listener leaves TIME_WAIT
+            # sockets, and Linux refuses a plain bind until those expire.
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError as exc:
+                raise SystemExit(f"Port {port} is already in use") from exc
 
 
 def main():

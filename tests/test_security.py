@@ -217,7 +217,15 @@ def test_public_profile(tmp_path):
             )
             pdf = client.get(path + "/runs/" + w["runs"][0]["id"] + "?format=pdf")
             assert pdf.content.startswith(b"%PDF")
-            assert 429 in [client.get(url).status_code for _ in range(120)]
+            # The API allows 180 requests per peer per minute. Earlier calls in
+            # this test count toward that ceiling, and a slow runner can cross
+            # the minute boundary, so keep requesting past a fresh window.
+            statuses = []
+            for _ in range(220):
+                statuses.append(client.get(url).status_code)
+                if statuses[-1] == 429:
+                    break
+            assert 429 in statuses
             assert not db.exists()
     finally:
         child.terminate()
